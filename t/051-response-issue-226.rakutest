@@ -1,0 +1,105 @@
+use Test;
+
+use HTTP::UserAgent;
+
+plan 27;
+
+my constant $CRLF = "\x[0D]\x[0A]";
+my constant $STRICT = True;
+
+###############################################################################
+
+# new
+my $r = HTTP::Response.new(200, $STRICT, a => 'a');
+
+is $r.field('a'), 'a', 'new';
+
+# field
+$r.field(h => 'h');
+is $r.field('h'), 'h', 'field 1/2';
+$r.field(h => 'abc');
+is $r.field('h'), 'abc', 'field 2/2';
+
+# status-line
+is $r.status-line, '200 OK', 'status-line 1/1';
+
+# is-success
+ok $r.is-success, 'is-success 1/2';
+## 200-300 status is-success
+$r.set-code(204);
+ok $r.is-success, 'is-success 2/2';
+$r.set-code(404);
+ok !$r.is-success, 'is-success  2/3';
+
+# set-code
+is $r.status-line, '404 Not Found', 'set-code 1/1';
+
+# parse
+my $res = "HTTP/1.1 200 OK\r\nHost: hoscik\r\n\r\ncontent\r\n";
+my $exp = "HTTP/1.1 200 OK\r\nHost: hoscik\r\nContent-Length: 9\r\n\r\ncontent\r\n";
+$r = HTTP::Response.new(200, $STRICT).parse($res, $STRICT);
+is $r.Str, $exp, 'parse - Str 1/4';
+is $r.content, "content$CRLF", 'parse - content 2/4';
+is $r.status-line, '200 OK', 'parse - status-line 3/4';
+is $r.protocol, 'HTTP/1.1', 'parse - protocol 4/4';
+
+# has-content
+
+$r = HTTP::Response.new(204, $STRICT);
+ok !$r.has-content, "has-content 1/3";
+$r.set-code(304);
+ok !$r.has-content, "has-content 2/3";
+$r.set-code(200);
+ok $r.has-content, "has-content 3/3";
+
+my $buf = Buf[uint8].new(72, 84, 84, 80, 47, 49, 46, 49, 32, 52, 48, 51, 32, 70, 111, 114, 98, 105, 100, 100, 101, 110, 13, 10, 68, 97, 116, 101, 58, 32, 84, 104, 117, 44, 32, 50, 50, 32, 79, 99, 116, 32, 50, 48, 49, 53, 32, 49, 50, 58, 50, 48, 58, 53, 52, 32, 71, 77, 84, 13, 10, 83, 101, 114, 118, 101, 114, 58, 32, 65, 112, 97, 99, 104, 101, 47, 50, 46, 52, 46, 49, 54, 32, 40, 70, 101, 100, 111, 114, 97, 41, 32, 79, 112, 101, 110, 83, 83, 76, 47, 49, 46, 48, 46, 49, 107, 45, 102, 105, 112, 115, 32, 109, 111, 100, 95, 112, 101, 114, 108, 47, 50, 46, 48, 46, 57, 32, 80, 101, 114, 108, 47, 118, 53, 46, 50, 48, 46, 51, 13, 10, 76, 97, 115, 116, 45, 77, 111, 100, 105, 102, 105, 101, 100, 58, 32, 70, 114, 105, 44, 32, 49, 55, 32, 74, 117, 108, 32, 50, 48, 49, 53, 32, 48, 55, 58, 49, 50, 58, 48, 52, 32, 71, 77, 84, 13, 10, 69, 84, 97, 103, 58, 32, 34, 49, 50, 48, 49, 45, 53, 49, 98, 48, 99, 101, 55, 97, 100, 51, 57, 48, 48, 34, 13, 10, 65, 99, 99, 101, 112, 116, 45, 82, 97, 110, 103, 101, 115, 58, 32, 98, 121, 116, 101, 115, 13, 10, 67, 111, 110, 116, 101, 110, 116, 45, 76, 101, 110, 103, 116, 104, 58, 32, 52, 54, 48, 57, 13, 10, 67, 111, 110, 110, 101, 99, 116, 105, 111, 110, 58, 32, 99, 108, 111, 115, 101, 13, 10, 67, 111, 110, 116, 101, 110, 116, 45, 84, 121, 112, 101, 58, 32, 116, 101, 120, 116, 47, 104, 116, 109, 108, 59, 32, 99, 104, 97, 114, 115, 101, 116, 61, 85, 84, 70, 45, 56, 13, 10, 13, 10, 13, 10);
+
+lives-ok { $r = HTTP::Response.new($buf, $STRICT) }, "create Response from a Buf";
+is $r.code, 403, "got the code we expected";
+is $r.field('ETag').values[0], "1201-51b0ce7ad3900", "got a header we expected";
+
+lives-ok { $r = HTTP::Response.new(200, $STRICT, Content-Length => "hsh") }, "create a response with a Content-Length";
+throws-like { $r.content-length }, X::HTTP::ContentLength;
+lives-ok { $r = HTTP::Response.new(200, $STRICT, Content-Length => "888") }, "create a response with a Content-Length";
+lives-ok { $r.content-length }, "content-length lives";
+is $r.content-length, 888, "got the right value";
+isa-ok $r.content-length, Int, "and it is an Int";
+
+subtest {
+    my $r;
+    throws-like { $r = HTTP::Response.new(Buf.new, $STRICT) }, X::HTTP::NoResponse, "create with an empty buf";
+    my $garbage = Buf.new(('a' .. 'z', 'A' .. 'Z').pick(20).map({$_.ords}).flat);
+    lives-ok {
+        $r = HTTP::Response.new($garbage, $STRICT);
+    }, "create with garbage";
+    is $r.code, 500, "and got a 500 response";
+
+}, "failure modes";
+
+subtest {
+    my $res = HTTP::Response.new: "HTTP/1.1 200 OK\r\nX-Duck: 🦆\r\n".encode, $STRICT;
+    is $res.status-line, '200 OK', 'Can parse responses with non-ASCII header values';
+    is $res.header.field('X-Duck'), "ð\x[9F]¦\x[86]", 'Header value decoded as ISO-8859-1';
+}, 'Non-ASCII header values';
+
+###############################################################################
+
+subtest {
+	plan 4;
+	my $r = HTTP::Response.new: 200, $STRICT;
+	my Str:D $expected = join $CRLF,
+		'HTTP/1.1 200 OK',              # status line
+	    'Content-Length: 7',            # header
+		'Content-Type: text/plain',     # header
+	    '',         # end header
+	    'content',  # content
+		;
+	$r.field: Content-Type => 'text/plain', Content-Length => '7';
+	$r.add-content: 'content';
+	ok $r.is-text, 'is text';
+	nok $r.is-binary, 'not binary';
+	is $r.content, 'content', 'content';
+	is $r.Str($STRICT), $expected, 'Str';
+}, 'build non-chunked Str';
+
+# vim: expandtab shiftwidth=4
